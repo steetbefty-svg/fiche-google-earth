@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fiche Interactive : Analyser un terrain &amp; les risques d'inondation avec Google Earth — Mr. BEN (@mr.befty)</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Police Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            navy: '#0F172A',
+            electric: '#2563EB',
+            cyanbrand: '#06B6D4',
+            amberbrand: '#F59E0B',
+            coral: '#EF4444',
+            surface: '#F8FAFC',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
+    }
+
+    /* Animation fluide de l'écoulement des eaux sur le SVG APRÈS */
+    @keyframes flowDash {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    .flow-arrow {
+      stroke-dasharray: 8 6;
+      animation: flowDash 1.4s linear infinite;
+    }
+
+    /* Animation douce du pulse sur les zones à risque */
+    @keyframes softPulse {
+      0%, 100% { opacity: 0.42; }
+      50% { opacity: 0.68; }
+    }
+    .risk-zone-pulse {
+      animation: softPulse 2.6s ease-in-out infinite;
+    }
+
+    /* Comparateur Avant / Après */
+    .compare-container {
+      position: relative;
+      overflow: hidden;
+      user-select: none;
+      touch-action: pan-y;
+    }
+    .compare-after-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      clip-path: inset(0 0 0 50%);
+    }
+    .compare-handle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 3px;
+      background: #FFFFFF;
+      box-shadow: 0 0 12px rgba(15, 23, 42, 0.35);
+      transform: translateX(-50%);
+      pointer-events: none;
+      z-index: 20;
+    }
+    .compare-knob {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
+      border-radius: 9999px;
+      background: #0F172A;
+      border: 3px solid #FFFFFF;
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.32);
+      pointer-events: none;
+      z-index: 21;
+    }
+    .compare-range {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: ew-resize;
+      z-index: 30;
+    }
+
+    /* Transition douce des onglets */
+    .tab-panel {
+      animation: fadeIn 0.28s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Toast de notification */
+    #toast {
+      transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Impression / Export PDF propre */
+    @media print {
+      body {
+        background: #FFFFFF !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-card {
+        box-shadow: none !important;
+        border: 1px solid #CBD5E1 !important;
+        break-inside: avoid;
+      }
+      #panel-checklist, #panel-guide {
+        display: block !important;
+      }
+      #panel-guide {
+        page-break-before: always;
+        margin-top: 1.5rem;
+      }
+      .compare-after-layer {
+        clip-path: inset(0 0 0 0) !important;
+      }
+      .compare-handle, .compare-knob, .compare-range {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-blue-100 selection:text-blue-900">
+
+  <!-- Toast de confirmation (remplace alert) -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 translate-y-20 opacity-0 pointer-events-none z-50 bg-navy text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-sm font-medium">
+    <svg class="w-4 h-4 text-cyan-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+    </svg>
+    <span id="toast-message">Résumé copié dans le presse-papiers !</span>
+  </div>
+
+  <!-- En-tête principal -->
+  <header class="bg-white border-b border-slate-200/80 sticky top-0 z-40 backdrop-blur-md bg-white/95">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex items-start sm:items-center gap-3.5">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-navy via-blue-700 to-cyanbrand flex items-center justify-center text-white shadow-md shadow-blue-900/15 shrink-0">
+          <!-- Icône topographie / boussole SVG -->
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+          </svg>
+        </div>
+        <div>
+          <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-electric bg-blue-50 px-2.5 py-0.5 rounded-full mb-1">
+            Cadeau Abonnés • "CARTE"
+          </span>
+          <h1 class="text-base sm:text-lg font-extrabold text-navy leading-tight">
+            Fiche Interactive : Analyser un terrain &amp; les risques d'inondation avec Google Earth
+          </h1>
+        </div>
+      </div>
+
+      <!-- Signature discrète en haut -->
+      <div class="flex items-center gap-2 self-start sm:self-center shrink-0 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+        <span class="text-xs font-semibold text-slate-700">Mr. BEN <span class="text-slate-400 font-normal">(@mr.befty)</span></span>
+      </div>
+    </div>
+
+    <!-- Barre de navigation par 2 grands onglets -->
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 pb-3 no-print">
+      <nav class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl" role="tablist" aria-label="Navigation principale">
+        <button
+          id="tab-checklist"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-checklist"
+          onclick="switchTab('checklist')"
+          class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all bg-white text-navy shadow-sm"
+        >
+          <svg class="w-4 h-4 text-electric shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+          </svg>
+          <span>Checklist d'Analyse Interactive</span>
+        </button>
+
+        <button
+          id="tab-guide"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-guide"
+          onclick="switchTab('guide')"
+          class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-navy"
+        >
+          <svg class="w-4 h-4 text-cyanbrand shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+          </svg>
+          <span>Guide Visuel Avant / Après</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Contenu Principal -->
+  <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+    <!-- ========================================== -->
+    <!-- ONGLET 1 : CHECKLIST D'ANALYSE INTERACTIVE -->
+    <!-- ========================================== -->
+    <section id="panel-checklist" role="tabpanel" aria-labelledby="tab-checklist" class="tab-panel">
+      <!-- Intro + champ quartier / ville -->
+      <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm mb-6 print-card">
+        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div class="flex-1">
+            <h2 class="text-lg sm:text-xl font-bold text-navy mb-1">1. Diagnostic terrain en 6 critères</h2>
+            <p class="text-sm text-slate-600">
+              Cochez ce que vous observez sur <strong class="text-navy">Google Earth</strong> et sur place pour obtenir instantanément un niveau de vigilance.
+            </p>
+          </div>
+          <div class="w-full md:w-72 shrink-0">
+            <label for="location-input" class="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1.5">
+              Quartier / Ville (optionnel)
+            </label>
+            <input
+              id="location-input"
+              type="text"
+              placeholder="Ex : Tazibouo, Daloa"
+              class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-navy placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-electric focus:bg-white transition"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Colonne gauche : 6 critères -->
+        <div id="criteria-container" class="lg:col-span-7 space-y-4">
+          <!-- Injecté dynamiquement par JavaScript -->
+        </div>
+
+        <!-- Colonne droite : Panneau de résultat dynamique (sticky sur desktop) -->
+        <aside class="lg:col-span-5 lg:sticky lg:top-44 space-y-4">
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm print-card">
+            <div class="flex items-center justify-between gap-3 mb-4">
+              <h3 class="text-base font-bold text-navy">Résultat du diagnostic</h3>
+              <span id="answered-count" class="text-xs font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+                0 / 6 évalués
+              </span>
+            </div>
+
+            <!-- Badge dynamique -->
+            <div id="risk-badge" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold bg-slate-100 text-slate-600 mb-4 transition-all">
+              <span id="risk-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+              <span id="risk-label">En attente de vos réponses</span>
+            </div>
+
+            <!-- Score & Jauge -->
+            <div class="mb-5">
+              <div class="flex items-baseline justify-between mb-2">
+                <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Score de vigilance</span>
+                <span class="text-2xl font-extrabold text-navy tabular-nums"><span id="score-value">0</span><span class="text-base font-bold text-slate-400"> %</span></span>
+              </div>
+              <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden p-0.5">
+                <div
+                  id="score-bar"
+                  class="h-full rounded-full transition-all duration-500 ease-out bg-slate-300"
+                  style="width: 0%;"
+                ></div>
+              </div>
+              <div class="flex justify-between text-[11px] font-medium text-slate-400 mt-1.5">
+                <span>Faible (0–33%)</span>
+                <span>Modérée (34–66%)</span>
+                <span>Élevée (67–100%)</span>
+              </div>
+            </div>
+
+            <!-- Explication concrète -->
+            <div class="bg-slate-50 rounded-2xl p-4 border border-slate-100 mb-5">
+              <p id="risk-explanation" class="text-sm text-slate-700 leading-relaxed">
+                Sélectionnez <strong>Oui</strong>, <strong>Moyen</strong> ou <strong>Non</strong> sur les 6 critères pour évaluer l'exposition potentielle de votre zone aux fortes pluies.
+              </p>
+            </div>
+
+            <!-- 3 Recommandations actionnables -->
+            <div class="mb-6">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                3 recommandations concrètes
+              </h4>
+              <ul id="recommendations-list" class="space-y-2.5 text-sm text-slate-700">
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-blue-100 text-electric text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
+                  <span>Commencez par activer la vue satellite + relief 3D sur Google Earth pour observer le contexte global.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-blue-100 text-electric text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
+                  <span>Repérez si la parcelle se trouve en bas d'une pente ou près d'un axe d'écoulement naturel.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-blue-100 text-electric text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
+                  <span>Complétez toujours votre analyse par une visite de terrain et des échanges avec le voisinage.</span>
+                </li>
+              </ul>
+            </div>
+
+            <!-- Boutons d'action -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 no-print">
+              <button
+                type="button"
+                onclick="copySummary()"
+                class="w-full flex items-center justify-center gap-2 bg-electric hover:bg-blue-700 active:scale-[0.98] text-white font-semibold text-sm py-3 px-4 rounded-xl shadow-sm shadow-blue-600/20 transition"
+              >
+                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+                <span>Copier le résumé</span>
+              </button>
+
+              <button
+                type="button"
+                onclick="window.print()"
+                class="w-full flex items-center justify-center gap-2 bg-navy hover:bg-slate-800 active:scale-[0.98] text-white font-semibold text-sm py-3 px-4 rounded-xl shadow-sm transition"
+              >
+                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                </svg>
+                <span>Imprimer / PDF</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onclick="resetChecklist()"
+              class="w-full mt-2.5 py-2 text-xs font-semibold text-slate-500 hover:text-navy transition no-print"
+            >
+              Réinitialiser toutes les réponses
+            </button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- ONGLET 2 : GUIDE VISUEL AVANT / APRÈS      -->
+    <!-- ========================================== -->
+    <section id="panel-guide" role="tabpanel" aria-labelledby="tab-guide" class="tab-panel hidden">
+      <!-- Intro du guide -->
+      <div class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-sm mb-6 print-card">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-navy mb-1">Comparateur Avant / Après : Lire un quartier</h2>
+            <p class="text-sm text-slate-600">
+              Faites glisser le curseur central pour comparer une <strong>carte classique</strong> et une <strong>lecture Géosciences</strong> d'un même secteur (type Daloa / Tazibouo).
+            </p>
+          </div>
+          <div class="flex items-center gap-3 text-xs font-semibold shrink-0">
+            <span class="inline-flex items-center gap-1.5 text-slate-600 bg-slate-100 px-3 py-1.5 rounded-full">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span> Avant
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-electric bg-blue-50 px-3 py-1.5 rounded-full">
+              <span class="w-2.5 h-2.5 rounded-full bg-cyanbrand"></span> Après
+            </span>
+          </div>
+        </div>
+
+        <!-- Comparateur interactif SVG -->
+        <div class="compare-container rounded-2xl border border-slate-200 shadow-inner bg-slate-100 aspect-[16/10] sm:aspect-[16/9] w-full">
+
+          <!-- COUCHE AVANT : Vue Standard (carte plate grise/blanche) -->
+          <div class="absolute inset-0 w-full h-full">
+            <svg viewBox="0 0 800 480" class="w-full h-full object-cover" preserveAspectRatio="xMidYMid slice" aria-label="Vue standard d'un quartier">
+              <!-- Fond carte classique -->
+              <rect width="800" height="480" fill="#F1F5F9" />
+              <!-- Petits ilots gris clair -->
+              <rect x="20" y="20" width="210" height="170" rx="8" fill="#E2E8F0" opacity="0.55" />
+              <rect x="260" y="20" width="260" height="160" rx="8" fill="#E2E8F0" opacity="0.55" />
+              <rect x="550" y="20" width="230" height="180" rx="8" fill="#E2E8F0" opacity="0.55" />
+              <rect x="20" y="230" width="200" height="230" rx="8" fill="#E2E8F0" opacity="0.55" />
+              <rect x="255" y="220" width="265" height="240" rx="8" fill="#E2E8F0" opacity="0.55" />
+              <rect x="550" y="235" width="230" height="225" rx="8" fill="#E2E8F0" opacity="0.55" />
+
+              <!-- Routes standard (blanches avec bordure grise) -->
+              <g stroke="#CBD5E1" stroke-width="26" fill="none" stroke-linecap="round">
+                <path d="M-10 205 L810 212" />
+                <path d="M240 -10 L238 490" />
+                <path d="M535 -10 L538 490" />
+              </g>
+              <g stroke="#FFFFFF" stroke-width="20" fill="none" stroke-linecap="round">
+                <path d="M-10 205 L810 212" />
+                <path d="M240 -10 L238 490" />
+                <path d="M535 -10 L538 490" />
+              </g>
+              <!-- Rues secondaires -->
+              <g stroke="#FFFFFF" stroke-width="10" fill="none">
+                <path d="M-10 110 L240 110" />
+                <path d="M240 330 L535 330" />
+                <path d="M535 120 L810 120" />
+                <path d="M390 210 L390 490" />
+              </g>
+
+              <!-- Maisons (simples rectangles gris neutres) -->
+              <g fill="#CBD5E1" stroke="#94A3B8" stroke-width="1">
+                <!-- Nord-Ouest -->
+                <rect x="45" y="42" width="44" height="32" rx="3" />
+                <rect x="102" y="42" width="52" height="30" rx="3" />
+                <rect x="168" y="48" width="42" height="40" rx="3" />
+                <rect x="48" y="132" width="48" height="38" rx="3" />
+                <rect x="112" y="136" width="54" height="34" rx="3" />
+                <rect x="178" y="134" width="36" height="40" rx="3" />
+                <!-- Nord-Centre -->
+                <rect x="285" y="42" width="56" height="34" rx="3" />
+                <rect x="360" y="40" width="48" height="38" rx="3" />
+                <rect x="428" y="44" width="60" height="32" rx="3" />
+                <rect x="288" y="110" width="62" height="42" rx="3" />
+                <rect x="372" y="116" width="54" height="36" rx="3" />
+                <rect x="444" y="110" width="52" height="44" rx="3" />
+                <!-- Nord-Est -->
+                <rect x="572" y="40" width="54" height="38" rx="3" />
+                <rect x="646" y="46" width="48" height="32" rx="3" />
+                <rect x="710" y="42" width="46" height="42" rx="3" />
+                <rect x="576" y="140" width="46" height="36" rx="3" />
+                <rect x="638" y="144" width="56" height="32" rx="3" />
+                <rect x="710" y="140" width="44" height="40" rx="3" />
+                <!-- Sud-Ouest -->
+                <rect x="42" y="255" width="52" height="40" rx="3" />
+                <rect x="112" y="258" width="48" height="34" rx="3" />
+                <rect x="172" y="255" width="38" height="42" rx="3" />
+                <rect x="48" y="332" width="56" height="44" rx="3" />
+                <rect x="122" y="338" width="58" height="38" rx="3" />
+                <rect x="60" y="400" width="68" height="36" rx="3" />
+                <!-- Sud-Centre (zone basse) -->
+                <rect x="275" y="246" width="52" height="38" rx="3" />
+                <rect x="336" y="250" width="36" height="40" rx="3" />
+                <rect x="415" y="244" width="48" height="38" rx="3" />
+                <rect x="474" y="252" width="38" height="36" rx="3" />
+                <rect x="282" y="356" width="54" height="38" rx="3" />
+                <rect x="344" y="358" width="34" height="44" rx="3" />
+                <rect x="418" y="362" width="50" height="38" rx="3" />
+                <rect x="478" y="358" width="36" height="42" rx="3" />
+                <!-- Sud-Est -->
+                <rect x="576" y="260" width="52" height="38" rx="3" />
+                <rect x="646" y="256" width="56" height="40" rx="3" />
+                <rect x="716" y="262" width="42" height="36" rx="3" />
+                <rect x="578" y="340" width="48" height="44" rx="3" />
+                <rect x="646" y="344" width="58" height="38" rx="3" />
+                <rect x="716" y="346" width="44" height="40" rx="3" />
+              </g>
+
+              <!-- Étiquette AVANT -->
+              <g transform="translate(18, 18)">
+                <rect width="196" height="48" rx="12" fill="#0F172A" opacity="0.88" />
+                <text x="14" y="21" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">AVANT • VUE STANDARD</text>
+                <text x="14" y="38" fill="#CBD5E1" font-family="Inter, sans-serif" font-size="11" font-weight="500">Ce que tout le monde voit</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- COUCHE APRÈS : Lecture Géosciences (courbes, ruissellement, zones à risque) -->
+          <div id="compare-after" class="compare-after-layer">
+            <svg viewBox="0 0 800 480" class="w-full h-full object-cover" preserveAspectRatio="xMidYMid slice" aria-label="Lecture géosciences du même quartier">
+              <defs>
+                <linearGradient id="terrainGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#E0F2FE" />
+                  <stop offset="50%" stop-color="#F0FDF4" />
+                  <stop offset="100%" stop-color="#FEF3C7" />
+                </linearGradient>
+                <marker id="arrowBlue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284C7" />
+                </marker>
+              </defs>
+
+              <!-- Fond terrain nuancé -->
+              <rect width="800" height="480" fill="#0F172A" opacity="0.04" />
+              <rect width="800" height="480" fill="url(#terrainGrad)" />
+
+              <!-- Courbes de niveau topographiques -->
+              <g fill="none" stroke="#0891B2" stroke-opacity="0.35" stroke-width="1.5">
+                <path d="M-20 90 C 160 120, 260 60, 420 140 C 560 210, 680 120, 820 160" />
+                <path d="M-20 160 C 170 200, 240 160, 390 250 C 520 330, 670 220, 820 270" />
+                <path d="M-20 260 C 150 300, 240 280, 395 365 C 530 440, 660 320, 820 370" />
+                <ellipse cx="400" cy="390" rx="160" ry="70" stroke="#0284C7" stroke-opacity="0.5" stroke-dasharray="5 4" />
+                <ellipse cx="400" cy="395" rx="95" ry="42" stroke="#0284C7" stroke-opacity="0.65" />
+              </g>
+
+              <!-- Labels d'altitude -->
+              <g font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#0E7490" opacity="0.85">
+                <text x="58" y="88">285 m (Haut)</text>
+                <text x="615" y="138">275 m</text>
+                <text x="366" y="400" fill="#0369A1">262 m (Point bas)</text>
+              </g>
+
+              <!-- Axe de bas-fond / drainage naturel en cyan -->
+              <path d="M 18 465 C 180 410, 310 385, 405 395 C 510 405, 620 430, 815 470" fill="none" stroke="#06B6D4" stroke-width="20" stroke-linecap="round" opacity="0.28" />
+              <path d="M 18 465 C 180 410, 310 385, 405 395 C 510 405, 620 430, 815 470" fill="none" stroke="#0284C7" stroke-width="3.5" stroke-linecap="round" class="flow-arrow" />
+
+              <!-- Zones corail translucides (habitations exposées au ruissellement / point bas) -->
+              <ellipse cx="395" cy="378" rx="140" ry="62" fill="#EF4444" class="risk-zone-pulse" />
+              <ellipse cx="395" cy="272" rx="108" ry="40" fill="#F59E0B" opacity="0.32" />
+
+              <!-- Mêmes routes exactement -->
+              <g stroke="#334155" stroke-width="24" fill="none" stroke-linecap="round" opacity="0.72">
+                <path d="M-10 205 L810 212" />
+                <path d="M240 -10 L238 490" />
+                <path d="M535 -10 L538 490" />
+              </g>
+              <g stroke="#FFFFFF" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.9">
+                <path d="M-10 205 L810 212" />
+                <path d="M240 -10 L238 490" />
+                <path d="M535 -10 L538 490" />
+              </g>
+              <g stroke="#FFFFFF" stroke-width="9" fill="none" opacity="0.9">
+                <path d="M-10 110 L240 110" />
+                <path d="M240 330 L535 330" />
+                <path d="M535 120 L810 120" />
+                <path d="M390 210 L390 490" />
+              </g>
+
+              <!-- Mêmes maisons avec coloration analytique selon exposition -->
+              <g stroke-width="1.2">
+                <!-- Nord-Ouest (haut - faible risque) -->
+                <rect x="45" y="42" width="44" height="32" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="102" y="42" width="52" height="30" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="168" y="48" width="42" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="48" y="132" width="48" height="38" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="112" y="136" width="54" height="34" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="178" y="134" width="36" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <!-- Nord-Centre -->
+                <rect x="285" y="42" width="56" height="34" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="360" y="40" width="48" height="38" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="428" y="44" width="60" height="32" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="288" y="110" width="62" height="42" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="372" y="116" width="54" height="36" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="444" y="110" width="52" height="44" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <!-- Nord-Est -->
+                <rect x="572" y="40" width="54" height="38" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="646" y="46" width="48" height="32" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="710" y="42" width="46" height="42" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="576" y="140" width="46" height="36" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="638" y="144" width="56" height="32" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="710" y="140" width="44" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <!-- Sud-Ouest -->
+                <rect x="42" y="255" width="52" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="112" y="258" width="48" height="34" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="172" y="255" width="38" height="42" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="48" y="332" width="56" height="44" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="122" y="338" width="58" height="38" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="60" y="400" width="68" height="36" rx="3" fill="#FEE2E2" stroke="#DC2626" />
+                <!-- Sud-Centre (zone exposée) -->
+                <rect x="275" y="246" width="52" height="38" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="336" y="250" width="36" height="40" rx="3" fill="#FEE2E2" stroke="#DC2626" />
+                <rect x="415" y="244" width="48" height="38" rx="3" fill="#FEE2E2" stroke="#DC2626" />
+                <rect x="474" y="252" width="38" height="36" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="282" y="356" width="54" height="38" rx="3" fill="#EF4444" stroke="#991B1B" />
+                <rect x="344" y="358" width="34" height="44" rx="3" fill="#EF4444" stroke="#991B1B" />
+                <rect x="418" y="362" width="50" height="38" rx="3" fill="#EF4444" stroke="#991B1B" />
+                <rect x="478" y="358" width="36" height="42" rx="3" fill="#FEE2E2" stroke="#DC2626" />
+                <!-- Sud-Est -->
+                <rect x="576" y="260" width="52" height="38" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="646" y="256" width="56" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="716" y="262" width="42" height="36" rx="3" fill="#FFFFFF" stroke="#64748B" />
+                <rect x="578" y="340" width="48" height="44" rx="3" fill="#FEE2E2" stroke="#DC2626" />
+                <rect x="646" y="344" width="58" height="38" rx="3" fill="#FEF3C7" stroke="#D97706" />
+                <rect x="716" y="346" width="44" height="40" rx="3" fill="#FFFFFF" stroke="#64748B" />
+              </g>
+
+              <!-- Flèches bleues animées d'écoulement des eaux de pluie vers le point bas -->
+              <g fill="none" stroke="#0284C7" stroke-width="3.2" stroke-linecap="round" marker-end="url(#arrowBlue)" class="flow-arrow">
+                <path d="M 190 95 L 330 235" />
+                <path d="M 390 85 L 390 218" />
+                <path d="M 590 100 L 460 235" />
+                <path d="M 390 245 L 390 340" />
+                <path d="M 240 285 L 325 352" />
+                <path d="M 555 290 L 470 352" />
+              </g>
+
+              <!-- Badge d'alerte sur la zone basse -->
+              <g transform="translate(308, 306)">
+                <rect width="174" height="28" rx="14" fill="#EF4444" />
+                <text x="87" y="18" text-anchor="middle" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="11" font-weight="700">ZONE EXPOSÉE AU RUISSELLEMENT</text>
+              </g>
+
+              <!-- Étiquette APRÈS -->
+              <g transform="translate(562, 18)">
+                <rect width="220" height="48" rx="12" fill="#2563EB" />
+                <text x="14" y="21" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="11" font-weight="700" letter-spacing="0.06em">APRÈS • LECTURE GÉOSCIENCES</text>
+                <text x="14" y="38" fill="#DBEAFE" font-family="Inter, sans-serif" font-size="11" font-weight="500">Relief + Flux + Zones exposées</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Ligne et poignée du slider -->
+          <div id="compare-handle" class="compare-handle"></div>
+          <div id="compare-knob" class="compare-knob" aria-hidden="true">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l-3 3 3 3m8-6l3 3-3 3" />
+            </svg>
+          </div>
+
+          <!-- Input range invisible pour contrôle souris / tactile ultra-fluide -->
+          <input
+            id="compare-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="50"
+            aria-label="Curseur de comparaison avant et après"
+            class="compare-range"
+            oninput="updateCompare(this.value)"
+          />
+        </div>
+
+        <!-- Légende rapide du comparateur -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4 text-xs">
+          <div class="flex items-center gap-2 bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2">
+            <span class="w-5 h-0.5 bg-cyan-600 rounded-full shrink-0"></span>
+            <span class="text-slate-700 font-medium">Courbes de niveau (relief)</span>
+          </div>
+          <div class="flex items-center gap-2 bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2">
+            <span class="w-5 h-1 bg-sky-600 rounded-full shrink-0"></span>
+            <span class="text-slate-700 font-medium">Axes d'écoulement des eaux</span>
+          </div>
+          <div class="flex items-center gap-2 bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2">
+            <span class="w-3.5 h-3.5 rounded bg-coral/70 border border-red-600 shrink-0"></span>
+            <span class="text-slate-700 font-medium">Habitations en point bas exposé</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5 Étapes clés sur Google Earth -->
+      <div class="mb-4">
+        <h3 class="text-lg sm:text-xl font-bold text-navy mb-4">Les 5 étapes clés sur Google Earth</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <!-- Étape 1 -->
+          <article class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition print-card">
+            <div class="flex items-center justify-between mb-3">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-electric flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
+                </svg>
+              </div>
+              <span class="text-xs font-extrabold text-electric bg-blue-50 px-2.5 py-1 rounded-full">01</span>
+            </div>
+            <h4 class="font-bold text-navy text-sm sm:text-base mb-1.5">Activer le relief 3D et incliner la vue</h4>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Ne restez pas en vue plate. Inclinez la caméra sur Google Earth pour percevoir immédiatement les creux, les crêtes et les pentes autour du terrain.
+            </p>
+          </article>
+
+          <!-- Étape 2 -->
+          <article class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition print-card">
+            <div class="flex items-center justify-between mb-3">
+              <div class="w-10 h-10 rounded-xl bg-cyan-50 text-cyan-600 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M14 7h7v7" />
+                </svg>
+              </div>
+              <span class="text-xs font-extrabold text-cyan-700 bg-cyan-50 px-2.5 py-1 rounded-full">02</span>
+            </div>
+            <h4 class="font-bold text-navy text-sm sm:text-base mb-1.5">Repérer les pentes et les points bas</h4>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Identifiez les cuvettes naturelles où l'eau a tendance à s'accumuler. Une maison située en contrebas des routes voisines est beaucoup plus exposée.
+            </p>
+          </article>
+
+          <!-- Étape 3 -->
+          <article class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition print-card">
+            <div class="flex items-center justify-between mb-3">
+              <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                </svg>
+              </div>
+              <span class="text-xs font-extrabold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full">03</span>
+            </div>
+            <h4 class="font-bold text-navy text-sm sm:text-base mb-1.5">Tracer les axes de ruissellement</h4>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Imaginez où coule une forte pluie : depuis les points hauts, elle suit les rues en pente et converge vers les bas-fonds, marigots ou anciens canaux.
+            </p>
+          </article>
+
+          <!-- Étape 4 -->
+          <article class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition print-card">
+            <div class="flex items-center justify-between mb-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-50 text-amberbrand flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+              </div>
+              <span class="text-xs font-extrabold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full">04</span>
+            </div>
+            <h4 class="font-bold text-navy text-sm sm:text-base mb-1.5">Observer la densité bâtie</h4>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Plus un quartier est bétonné et dense, moins le sol absorbe la pluie. L'imperméabilisation accélère le ruissellement vers les rues et les cours.
+            </p>
+          </article>
+
+          <!-- Étape 5 (mise en avant) -->
+          <article class="bg-gradient-to-br from-navy to-slate-800 text-white rounded-2xl p-5 shadow-md sm:col-span-2 lg:col-span-2 print-card">
+            <div class="flex items-center justify-between mb-3">
+              <div class="w-10 h-10 rounded-xl bg-white/10 text-amber-400 flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3.001 1.732 3.001z" />
+                </svg>
+              </div>
+              <span class="text-xs font-extrabold text-amber-300 bg-white/10 px-2.5 py-1 rounded-full">05 • RÈGLE D'OR</span>
+            </div>
+            <h4 class="font-bold text-white text-sm sm:text-base mb-1.5">Ne jamais se fier uniquement à l'image satellite</h4>
+            <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">
+              Les images satellites peuvent dater de plusieurs années : de nouveaux lotissements, remblais ou caniveaux peuvent avoir tout changé. Faites toujours une <strong>vérification physique sur place</strong> (traces d'humidité sur les murs, échanges avec les riverains).
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bas de page -->
+  <footer class="mt-auto border-t border-slate-200/80 bg-white py-6 px-4 sm:px-6">
+    <div class="max-w-5xl mx-auto space-y-4">
+      <!-- Encart rappel pédagogique -->
+      <div class="bg-blue-50/70 border border-blue-100 rounded-2xl px-4 py-3 flex items-center gap-3 text-xs sm:text-sm text-slate-700">
+        <svg class="w-5 h-5 text-electric shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <p>
+          <strong>Rappel :</strong> la carte ne prédit pas l'inondation, elle aide à lire le terrain.
+        </p>
+      </div>
+
+      <!-- Signature -->
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+        <p class="font-semibold text-navy">
+          Conçu par Mr. BEN • <span class="text-electric">@mr.befty</span> — Géosciences, Outils Digitaux &amp; IA
+        </p>
+        <p>Outil pédagogique gratuit • Analysez avant de construire ou louer</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Logique JavaScript -->
+  <script>
+    // 6 critères essentiels pondérés (max = 12 points -> 100%)
+    const criteria = [
+      {
+        id: 'topo',
+        num: '01',
+        title: 'Position topographique',
+        question: 'La zone est-elle dans une cuvette ou un point bas par rapport aux rues voisines ?',
+        tip: 'Comparez la hauteur du terrain avec celle du carrefour le plus proche.'
+      },
+      {
+        id: 'stream',
+        num: '02',
+        title: "Proximité d'un écoulement",
+        question: 'Y a-t-il un bas-fond, un canal, un cours d’eau ou une zone humide à moins de 150 m ?',
+        tip: 'Les zones vertes denses en fond de vallée cachent souvent un axe humide.'
+      },
+      {
+        id: 'slope',
+        num: '03',
+        title: 'Pente et ruissellement',
+        question: 'Les routes environnantes descendent-elles vers cette parcelle ?',
+        tip: 'En forte pluie, la route se transforme en canal d’écoulement.'
+      },
+      {
+        id: 'density',
+        num: '04',
+        title: 'Densité et imperméabilisation',
+        question: 'Le quartier est-il très bétonné/construit avec peu de sol nu ou de végétation ?',
+        tip: 'Moins il y a de sol perméable, plus l’eau ruisselle vite en surface.'
+      },
+      {
+        id: 'drainage',
+        num: '05',
+        title: 'Drainage visible',
+        question: 'Les caniveaux semblent-ils absents, étroits ou bouchés / non entretenus ?',
+        tip: 'Un caniveau bouché annule la protection même sur un terrain plat.'
+      },
+      {
+        id: 'field',
+        num: '06',
+        title: 'Vérification physique',
+        question: 'Constatez-vous des traces d’eau/boue sur les murs ou des témoignages d’inondation ?',
+        tip: 'Si vous n’avez pas encore vérifié sur place, sélectionnez « Moyen ».'
+      }
+    ];
+
+    // Stockage des réponses : null | 0 (Non) | 1 (Moyen) | 2 (Oui)
+    const answers = {};
+    criteria.forEach(c => { answers[c.id] = null; });
+
+    // Génère les cartes de la checklist
+    function renderCriteria() {
+      const container = document.getElementById('criteria-container');
+      container.innerHTML = criteria.map(c => {
+        const val = answers[c.id];
+        return `
+          <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm transition hover:border-slate-300 print-card">
+            <div class="flex items-start gap-3 mb-3">
+              <span class="text-xs font-extrabold text-electric bg-blue-50 px-2.5 py-1 rounded-lg shrink-0 mt-0.5">${c.num}</span>
+              <div>
+                <h3 class="text-sm sm:text-base font-bold text-navy">${c.title}</h3>
+                <p class="text-xs sm:text-sm text-slate-700 mt-0.5">${c.question}</p>
+                <p class="text-[11px] text-slate-500 mt-1 italic">${c.tip}</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+              ${buildChoiceBtn(c.id, 0, 'Non', val, 'emerald')}
+              ${buildChoiceBtn(c.id, 1, 'Moyen', val, 'amber')}
+              ${buildChoiceBtn(c.id, 2, 'Oui', val, 'red')}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function buildChoiceBtn(id, value, label, currentVal, tone) {
+      const isActive = currentVal === value;
+      const styles = {
+        emerald: isActive
+          ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700',
+        amber: isActive
+          ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-700',
+        red: isActive
+          ? 'bg-red-500 text-white border-red-500 shadow-sm'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-red-50 hover:border-red-300 hover:text-red-700'
+      };
+      return `
+        <button
+          type="button"
+          onclick="setAnswer('${id}', ${value})"
+          class="py-2.5 px-2 rounded-xl border text-xs sm:text-sm font-bold transition-all active:scale-[0.97] ${styles[tone]}"
+        >
+          ${label}
+        </button>
+      `;
+    }
+
+    function setAnswer(id, value) {
+      answers[id] = value;
+      renderCriteria();
+      updateResults();
+    }
+
+    function resetChecklist() {
+      criteria.forEach(c => { answers[c.id] = null; });
+      document.getElementById('location-input').value = '';
+      renderCriteria();
+      updateResults();
+      showToast('Checklist réinitialisée.');
+    }
+
+    function getDiagnosisData() {
+      const values = Object.values(answers);
+      const answeredCount = values.filter(v => v !== null).length;
+      const totalPoints = values.reduce((sum, v) => sum + (v || 0), 0);
+      const maxPoints = criteria.length * 2;
+      const score = Math.round((totalPoints / maxPoints) * 100);
+
+      if (answeredCount === 0) {
+        return {
+          answeredCount,
+          score: 0,
+          level: 'En attente de vos réponses',
+          badgeClass: 'bg-slate-100 text-slate-600',
+          dotClass: 'bg-slate-400',
+          barClass: 'bg-slate-300',
+          explanation: "Sélectionnez Oui, Moyen ou Non sur les 6 critères pour évaluer l'exposition potentielle de votre zone aux fortes pluies.",
+          recs: [
+            'Commencez par activer la vue satellite + relief 3D sur Google Earth pour observer le contexte global.',
+            'Repérez si la parcelle se trouve en bas d’une pente ou près d’un axe d’écoulement naturel.',
+            'Complétez toujours votre analyse par une visite de terrain et des échanges avec le voisinage.'
+          ]
+        };
+      }
+
+      if (score <= 33) {
+        return {
+          answeredCount,
+          score,
+          level: 'Vigilance Faible',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+          dotClass: 'bg-emerald-500',
+          barClass: 'bg-emerald-500',
+          explanation: 'Les éléments renseignés indiquent une position relativement favorable face au ruissellement. Restez tout de même attentif à l’évolution urbaine du quartier.',
+          recs: [
+            'Confirmez la bonne évacuation des eaux pluviales devant la parcelle après une forte averse.',
+            'Prévoyez une légère surélévation de la dalle ou du seuil pour anticiper les pluies exceptionnelles.',
+            'Gardez une zone perméable (terre, pelouse, gravier) dans la cour pour faciliter l’infiltration.'
+          ]
+        };
+      }
+
+      if (score <= 66) {
+        return {
+          answeredCount,
+          score,
+          level: 'Vigilance Modérée',
+          badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200',
+          dotClass: 'bg-amber-500',
+          barClass: 'bg-amber-500',
+          explanation: 'Votre secteur présente plusieurs facteurs d’attention (ruissellement, densité bâtie ou drainage limité). Une vérification de terrain approfondie est fortement conseillée.',
+          recs: [
+            'Visitez la zone idéalement juste après une pluie importante pour repérer les poches de stagnation.',
+            'Interrogez au moins 2 ou 3 riverains installés depuis plusieurs années sur la hauteur d’eau déjà observée.',
+            'Prévoyez un drainage efficace, des caniveaux entretenus et une fondation adaptée avant tout projet.'
+          ]
+        };
+      }
+
+      return {
+        answeredCount,
+        score,
+        level: 'Vigilance Élevée — Zone à Risque',
+        badgeClass: 'bg-red-50 text-red-700 border border-red-200',
+        dotClass: 'bg-red-500',
+        barClass: 'bg-red-500',
+        explanation: 'Les critères cochés signalent une exposition marquée à l’accumulation d’eau ou au ruissellement. Ne prenez aucune décision (achat, location ou construction) sans avis technique.',
+        recs: [
+          'Faites réaliser un diagnostic topographique ou géotechnique par un spécialiste avant d’engager des dépenses.',
+          'Évitez de construire en contrebas sans ouvrage de drainage validé et vérifiez les règles d’urbanisme locales.',
+          'Inspectez attentivement les traces d’humidité, fissures et salpêtre sur les murs des bâtiments voisins.'
+        ]
+      };
+    }
+
+    function updateResults() {
+      const data = getDiagnosisData();
+      document.getElementById('answered-count').textContent = `${data.answeredCount} / ${criteria.length} évalués`;
+      document.getElementById('score-value').textContent = data.score;
+
+      const bar = document.getElementById('score-bar');
+      bar.style.width = `${data.score}%`;
+      bar.className = `h-full rounded-full transition-all duration-500 ease-out ${data.barClass}`;
+
+      const badge = document.getElementById('risk-badge');
+      badge.className = `inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold mb-4 transition-all ${data.badgeClass}`;
+      document.getElementById('risk-dot').className = `w-2.5 h-2.5 rounded-full ${data.dotClass}`;
+      document.getElementById('risk-label').textContent = data.level;
+
+      document.getElementById('risk-explanation').textContent = data.explanation;
+
+      const recsList = document.getElementById('recommendations-list');
+      recsList.innerHTML = data.recs.map((rec, idx) => `
+        <li class="flex items-start gap-2.5">
+          <span class="w-5 h-5 rounded-full bg-blue-100 text-electric text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">${idx + 1}</span>
+          <span>${rec}</span>
+        </li>
+      `).join('');
+    }
+
+    // Copie du résumé avec fallback execCommand pour compatibilité iframe / mobile
+    function copySummary() {
+      const location = document.getElementById('location-input').value.trim() || 'Non précisée';
+      const data = getDiagnosisData();
+      const labelMap = { 0: 'Non', 1: 'Moyen', 2: 'Oui', null: 'Non évalué' };
+
+      const details = criteria.map(c => `- ${c.title} : ${labelMap[answers[c.id]]}`).join('\n');
+      const text = [
+        '📍 DIAGNOSTIC TERRAIN — GOOGLE EARTH (Mr. BEN @mr.befty)',
+        `Zone : ${location}`,
+        `Score de vigilance : ${data.score}%`,
+        `Niveau : ${data.level}`,
+        '',
+        'Détails :',
+        details,
+        '',
+        'Recommandations :',
+        ...data.recs.map((r, i) => `${i + 1}. ${r}`),
+        '',
+        "Rappel : la carte ne prédit pas l'inondation, elle aide à lire le terrain."
+      ].join('\n');
+
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('Résumé copié ! Prêt à être collé dans vos notes.');
+      } catch (err) {
+        showToast('Impossible de copier automatiquement.');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    // Notification toast
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-message').textContent = msg;
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      toast.classList.add('translate-y-0', 'opacity-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('translate-y-20', 'opacity-0');
+        toast.classList.remove('translate-y-0', 'opacity-100');
+      }, 2800);
+    }
+
+    // Changement d'onglet
+    function switchTab(tab) {
+      const isChecklist = tab === 'checklist';
+      document.getElementById('panel-checklist').classList.toggle('hidden', !isChecklist);
+      document.getElementById('panel-guide').classList.toggle('hidden', isChecklist);
+
+      const btnChecklist = document.getElementById('tab-checklist');
+      const btnGuide = document.getElementById('tab-guide');
+
+      btnChecklist.setAttribute('aria-selected', String(isChecklist));
+      btnGuide.setAttribute('aria-selected', String(!isChecklist));
+
+      if (isChecklist) {
+        btnChecklist.className = 'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all bg-white text-navy shadow-sm';
+        btnGuide.className = 'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-navy';
+      } else {
+        btnGuide.className = 'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all bg-white text-navy shadow-sm';
+        btnChecklist.className = 'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-navy';
+      }
+    }
+
+    // Mise à jour du comparateur Avant / Après
+    function updateCompare(value) {
+      const afterLayer = document.getElementById('compare-after');
+      const handle = document.getElementById('compare-handle');
+      const knob = document.getElementById('compare-knob');
+      afterLayer.style.clipPath = `inset(0 0 0 ${value}%)`;
+      handle.style.left = `${value}%`;
+      knob.style.left = `${value}%`;
+    }
+
+    // Initialisation au chargement
+    renderCriteria();
+    updateResults();
+  </script>
+</body>
+</html>
